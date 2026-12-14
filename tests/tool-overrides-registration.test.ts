@@ -306,6 +306,44 @@ test("bash override uses shellCommandPrefix from Pi settings", async () => {
 	});
 });
 
+test("search display kind renders an extension's grep like the built-in grep", async () => {
+	const { decorateToolForDisplay } = await import("../tool-display-api-consumer.js");
+	const { resetDisposed, disposeAll } = await import("../src/disposable.ts");
+	const ownRenderCall = () => "own call";
+	const ownRenderResult = () => "own result";
+	const tool: Record<string, unknown> = {
+		name: "grep",
+		description: "Extension grep.",
+		parameters: {},
+		renderCall: ownRenderCall,
+		renderResult: ownRenderResult,
+	};
+	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+	const renderText = (component: unknown) =>
+		(component as { render(width: number): string[] }).render(200).map((line) => line.trimEnd()).join("\n");
+
+	// Like pi-fff: the extension loads first, so the decoration is queued and applied in place.
+	delete (globalThis as Record<symbol, unknown>)[Symbol.for("pi-tool-display.api.v1")];
+	resetDisposed();
+	try {
+		decorateToolForDisplay(tool, { kind: "search", overrideExistingRenderers: true });
+		const { api } = createExtensionApiStub();
+		registerToolDisplayOverrides(api, () => ({ ...DEFAULT_TOOL_DISPLAY_CONFIG, searchOutputMode: "count" }));
+
+		const renderCall = tool.renderCall as (...args: unknown[]) => unknown;
+		const renderResult = tool.renderResult as (...args: unknown[]) => unknown;
+		assert.equal(renderText(renderCall({ pattern: "foo", path: "src", glob: "*.ts" }, theme)), "grep /foo/ in src (*.ts)");
+		const result = { content: [{ type: "text", text: "src/a.ts:1: foo\nsrc/b.ts:2: foo" }], details: {} };
+		assert.match(renderText(renderResult(result, { expanded: false, isPartial: false }, theme)), /2 matches returned/);
+
+		disposeAll();
+		assert.equal(tool.renderCall, ownRenderCall, "expected /reload cleanup to restore the tool's own renderers");
+		assert.equal(tool.renderResult, ownRenderResult);
+	} finally {
+		resetDisposed();
+	}
+});
+
 test("registerToolDisplayOverrides drains pending display decorations from early-loading extensions", () => {
 	type GlobalWithPendingDecorations = typeof globalThis & {
 		[TOOL_DISPLAY_PENDING_DECORATIONS_KEY]?: Array<{

@@ -161,7 +161,7 @@ const TOOL_DISPLAY_DECORATED_PROPERTIES = [
   "prepareArguments",
 ] as const;
 
-type ToolDisplayKind = "read" | "edit" | "mcp" | "generic";
+type ToolDisplayKind = "read" | "edit" | "mcp" | "search" | "generic";
 
 export interface ToolDisplayAdapter {
   id?: string;
@@ -171,6 +171,9 @@ export interface ToolDisplayAdapter {
   pathFields?: string[];
   getPath?: (args: unknown) => string | undefined;
   getEditLineCount?: (args: unknown) => number;
+  /** For `kind: "search"`: what one result line is called. Defaults to "match"/"matches". */
+  searchUnit?: string;
+  searchUnitPlural?: string;
   renderCall?: (args: unknown, theme: RenderTheme, context: ToolRenderContextLike) => unknown;
   renderResult?: (result: unknown, options: ToolRenderResultOptions, theme: RenderTheme, context?: ToolRenderContextLike) => unknown;
 }
@@ -1339,6 +1342,15 @@ function getAdapterPath(args: unknown, adapter: ToolDisplayAdapter): string | un
   return undefined;
 }
 
+// `grep /pattern/ in scope (glob) limit N`, shared by built-in grep and `kind: "search"` tools.
+function renderSearchDisplayCall(toolName: string, args: unknown, theme: RenderTheme): Text {
+  const argRecord = toRecord(args);
+  const scope = getSearchScope(argRecord);
+  const globSuffix = argRecord.glob ? ` (${argRecord.glob})` : "";
+  const limitSuffix = argRecord.limit !== undefined ? ` limit ${argRecord.limit}` : "";
+  return formatSearchCallLine(toolName, `/${argRecord.pattern ?? ""}/`, ` in ${scope}${globSuffix}${limitSuffix}`, theme);
+}
+
 function renderReadDisplayCall(
   args: unknown,
   theme: RenderTheme,
@@ -1532,6 +1544,9 @@ function installToolDisplayApi(getConfig: ConfigGetter): ToolDisplayApi {
         decorated.renderCall = (args: unknown, theme: RenderTheme) => renderReadDisplayCall(args, theme, resolvedAdapter);
       } else if (kind === "edit" && (overrideExisting || typeof decorated.renderCall !== "function")) {
         decorated.renderCall = (args: unknown, theme: RenderTheme, context: ToolRenderContextLike) => renderEditDisplayCall(args, theme, context, resolvedAdapter, getConfig);
+      } else if (kind === "search" && (overrideExisting || typeof decorated.renderCall !== "function")) {
+        decorated.renderCall = (args: unknown, theme: RenderTheme) =>
+          renderSearchDisplayCall(getTextField(decorated, "name") ?? "grep", args, theme);
       } else if (kind === "mcp" && (overrideExisting || typeof decorated.renderCall !== "function")) {
         decorated.renderCall = (args: unknown, theme: RenderTheme) => {
           const toolName = getTextField(decorated, "name") ?? "mcp";
@@ -1548,6 +1563,11 @@ function installToolDisplayApi(getConfig: ConfigGetter): ToolDisplayApi {
       } else if (kind === "edit" && (overrideExisting || typeof decorated.renderResult !== "function")) {
         decorated.renderResult = (result: ToolRenderInput & { isError?: boolean }, options: ToolRenderResultOptions, theme: RenderTheme, context?: ToolRenderContextLike) =>
           renderEditDisplayResult(result, options, theme, context, resolvedAdapter, getConfig);
+      } else if (kind === "search" && (overrideExisting || typeof decorated.renderResult !== "function")) {
+        const unit = resolvedAdapter.searchUnit ?? "match";
+        const unitPlural = resolvedAdapter.searchUnitPlural ?? (resolvedAdapter.searchUnit ? undefined : "matches");
+        decorated.renderResult = (result: ToolRenderInput, options: ToolRenderResultOptions, theme: RenderTheme) =>
+          renderSearchResult(result, options, getConfig(), theme, unit, result.details as GrepToolDetails | undefined, unitPlural);
       } else if (kind === "mcp" && (overrideExisting || typeof decorated.renderResult !== "function")) {
         decorated.renderResult = (result: ToolRenderInput, options: ToolRenderResultOptions, theme: RenderTheme) =>
           renderMcpResult(result, options, getConfig(), theme);
@@ -1712,11 +1732,7 @@ export function registerToolDisplayOverrides(
     label: "grep",
     ...createBuiltinToolBase("grep"),
     renderCall(args, theme) {
-      const scope = getSearchScope(args);
-      const globSuffix = args.glob ? ` (${args.glob})` : "";
-      const limitSuffix =
-        args.limit !== undefined ? ` limit ${args.limit}` : "";
-      return formatSearchCallLine("grep", `/${args.pattern}/`, ` in ${scope}${globSuffix}${limitSuffix}`, theme);
+      return renderSearchDisplayCall("grep", args, theme);
     },
     renderResult(result, options, theme) {
       return renderSearchToolResult(result, options, theme, "match", "matches");

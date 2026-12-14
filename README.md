@@ -104,7 +104,7 @@ Other extensions can opt into `pi-tool-display` rendering without directly depen
 import { decorateToolForDisplay, decorateMcpToolForDisplay } from "pi-tool-display/tool-display-api-consumer";
 ```
 
-`decorateToolForDisplay(tool, adapter)` applies the runtime decoration immediately when `pi-tool-display` is loaded, or queues the decoration until the API becomes available. Use adapter options such as `kind: "read" | "edit" | "mcp" | "generic"` to select the renderer family; `decorateMcpToolForDisplay(tool)` is the shortcut for MCP-style tools.
+`decorateToolForDisplay(tool, adapter)` applies the runtime decoration immediately when `pi-tool-display` is loaded, or queues the decoration until the API becomes available. Use adapter options such as `kind: "read" | "edit" | "mcp" | "search" | "generic"` to select the renderer family; `decorateMcpToolForDisplay(tool)` is the shortcut for MCP-style tools. `kind: "search"` renders like the built-in `grep`: a `/pattern/ in scope` call line and a result that follows `searchOutputMode`. Set `searchUnit` and `searchUnitPlural` to count something other than matches.
 
 An extension that registers its own version of a built-in tool (for example `read`) can call `claimBuiltInToolDisplay(toolName, owner)` during its load. `pi-tool-display` then skips its own override of that tool instead of conflicting with it, and the extension can decorate its tool with `decorateToolForDisplay`. The claiming extension has to load before `pi-tool-display`. Claims are released on `/reload`, and owners claim again as they load.
 
