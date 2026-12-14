@@ -1187,7 +1187,7 @@ function formatMcpCallLine(
         : toolLabel;
 
   return new Text(
-    `${theme.fg("toolTitle", theme.bold("MCP"))} ${theme.fg("accent", target)}${argSuffix}`,
+    `${theme.fg("toolTitle", theme.bold("MCP"))} ${theme.fg("text", theme.bold(target))}${argSuffix}`,
     0,
     0,
   );
@@ -1295,7 +1295,7 @@ function formatSearchCallLine(
   theme: RenderTheme,
 ): Text {
   return new Text(
-    `${theme.fg("toolTitle", theme.bold(toolName))} ${theme.fg("accent", accent)}${theme.fg("muted", mutedSuffix)}`,
+    `${theme.fg("toolTitle", theme.bold(toolName))} ${theme.fg("text", theme.bold(accent))}${theme.fg("muted", mutedSuffix)}`,
     0,
     0,
   );
@@ -1365,7 +1365,7 @@ function renderReadDisplayCall(
     const to = limit !== undefined ? from + limit - 1 : undefined;
     suffix = to ? `:${from}-${to}` : `:${from}`;
   }
-  const line = `${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("accent", path || "...")}${theme.fg("warning", suffix)}`;
+  const line = `${theme.fg("toolTitle", theme.bold("read"))} ${theme.fg("text", theme.bold(path || "..."))}${theme.fg("warning", suffix)}`;
   return textResult(line);
 }
 
@@ -1419,7 +1419,7 @@ function renderEditDisplayCall(
  ): Text | Container {
   const path = shortenPath(getAdapterPath(args, adapter));
   const lineCount = adapter.getEditLineCount?.(args) ?? getEditLineCount(args);
-  const summaryText = `${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", path || "...")}${formatLineCountSuffix(lineCount, theme)}`;
+  const summaryText = `${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("text", theme.bold(path || "..."))}${formatLineCountSuffix(lineCount, theme)}`;
   if (!context?.argsComplete || !context.isPartial) {
     return textResult(summaryText);
   }
@@ -1829,7 +1829,7 @@ export function registerToolDisplayOverrides(
       })
         ? formatWriteCallSuffix(lineCount, sizeBytes, theme)
         : "";
-      const summaryText = `${theme.fg("toolTitle", theme.bold("write"))} ${theme.fg("accent", path || "...")}${suffix}`;
+      const summaryText = `${theme.fg("toolTitle", theme.bold("write"))} ${theme.fg("text", theme.bold(path || "..."))}${suffix}`;
       if (!context.argsComplete || !context.isPartial) {
         return textResult(summaryText);
       }
@@ -1878,7 +1878,9 @@ export function registerToolDisplayOverrides(
     label: "bash",
     ...createBuiltinToolBase("bash"),
     renderCall(args, theme, context) {
-      return renderBashCall(args, theme, context as never);
+      return renderBashCall(args, theme, context as never, {
+        maxCommandLines: getConfig().bashCommandCollapsedLines,
+      });
     },
     renderResult(result, options, theme, context) {
       const config = getConfig();

@@ -1,4 +1,4 @@
-import { Text } from "@earendil-works/pi-tui";
+import { Text, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { registerCleanup, registerTimer } from "./disposable.js";
 
 const BASH_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
@@ -31,6 +31,7 @@ interface BashSpinnerStateCarrier {
 
 interface BashCallRenderContextLike {
 	executionStarted: boolean;
+	expanded?: boolean;
 	isPartial: boolean;
 	invalidate?: () => void;
 	lastComponent?: unknown;
@@ -136,12 +137,17 @@ function buildCommandDisplay(args: BashCallArgs): string {
 	return prefix ? `${prefix} ${command}` : command;
 }
 
-function buildBashCallText(
+interface BashCallTextParts {
+	head: string;
+	suffix: string;
+}
+
+function buildBashCallParts(
 	args: BashCallArgs,
 	theme: BashCallRenderTheme,
 	spinnerFrame?: string,
 	elapsedMs?: number,
-): string {
+): BashCallTextParts {
 	const commandDisplay = buildCommandDisplay(args);
 	const shellSuffix =
 		typeof args.shellPath === "string" &&
@@ -158,23 +164,105 @@ function buildBashCallText(
 			? theme.fg("muted", ` · ${formatElapsed(elapsedMs)}`)
 			: "";
 
-	return `${spinnerPrefix}${theme.fg("toolTitle", theme.bold("$"))} ${theme.fg("accent", commandDisplay)}${shellSuffix}${timeoutSuffix}${elapsedSuffix}`;
+	// Bold and colour each line on its own so the styling survives line wrapping and truncation.
+	const styledCommand = commandDisplay
+		.split("\n")
+		.map((line) => theme.fg("text", theme.bold(line)))
+		.join("\n");
+
+	return {
+		head: `${spinnerPrefix}${theme.fg("toolTitle", theme.bold("$"))} ${styledCommand}`,
+		suffix: `${shellSuffix}${timeoutSuffix}${elapsedSuffix}`,
+	};
+}
+
+/**
+ * Text component for the bash call line that can cap the number of rendered
+ * lines. Long or multi-line commands (heredocs, chained scripts) are cut to
+ * `maxLines` rendered rows, followed by a muted `… +N lines` row that keeps the
+ * shell, timeout and elapsed suffixes visible.
+ */
+export class BashCallText extends Text {
+	private parts: BashCallTextParts = { head: "", suffix: "" };
+	private maxLines = 0;
+	private overflowLabel: (hidden: number) => string = (hidden) => `… +${hidden} lines`;
+	private cacheKey?: string;
+	private cachedRender?: string[];
+
+	setParts(parts: BashCallTextParts, maxLines: number, overflowLabel: (hidden: number) => string): void {
+		this.parts = parts;
+		this.maxLines = Math.max(0, Math.floor(maxLines));
+		this.overflowLabel = overflowLabel;
+		this.setText(`${parts.head}${parts.suffix}`);
+	}
+
+	/** Replace the text while keeping the current line cap (used by the spinner timer). */
+	updateParts(parts: BashCallTextParts): void {
+		this.setParts(parts, this.maxLines, this.overflowLabel);
+	}
+
+	override invalidate(): void {
+		super.invalidate();
+		this.cacheKey = undefined;
+		this.cachedRender = undefined;
+	}
+
+	override render(width: number): string[] {
+		if (this.maxLines <= 0) {
+			return super.render(width);
+		}
+
+		const key = `${width}\u0000${this.maxLines}\u0000${this.parts.head}\u0000${this.parts.suffix}`;
+		if (this.cacheKey === key && this.cachedRender) {
+			return this.cachedRender;
+		}
+
+		const contentWidth = Math.max(1, width);
+		const headLines = wrapTextWithAnsi(this.parts.head.replace(/\t/g, "   "), contentWidth);
+		let lines: string[];
+		if (headLines.length <= this.maxLines) {
+			lines = super.render(width);
+		} else {
+			const hidden = headLines.length - this.maxLines;
+			const overflow = wrapTextWithAnsi(`${this.overflowLabel(hidden)}${this.parts.suffix}`, contentWidth);
+			lines = [...headLines.slice(0, this.maxLines), ...overflow].map((line) => {
+				const padding = Math.max(0, width - visibleWidth(line));
+				return line + " ".repeat(padding);
+			});
+		}
+
+		this.cacheKey = key;
+		this.cachedRender = lines;
+		return lines;
+	}
+}
+
+export interface BashCallRenderOptions {
+	/** Max rendered lines for the command while the row is collapsed. 0 disables the cap. */
+	maxCommandLines?: number;
 }
 
 export function renderBashCall(
 	args: BashCallArgs,
 	theme: BashCallRenderTheme,
 	context: BashCallRenderContextLike,
+	options: BashCallRenderOptions = {},
 ): Text {
-	const text = context.lastComponent instanceof Text ? context.lastComponent : new Text("", 0, 0);
+	const text = context.lastComponent instanceof BashCallText ? context.lastComponent : new BashCallText("", 0, 0);
 	const carrier = toStateCarrier(context.state);
 	const toolCallId = getToolCallId(context);
 	const spinnerState = getOrCreateSpinnerState(toolCallId, carrier);
 	const shouldSpin = context.executionStarted && context.isPartial;
+	const maxLines = context.expanded ? 0 : (options.maxCommandLines ?? 0);
+	const overflowLabel = (hidden: number): string =>
+		theme.fg("muted", `… +${hidden} ${hidden === 1 ? "line" : "lines"}`);
+	const update = (spinnerFrame?: string, elapsedMs?: number): void => {
+		text.setParts(buildBashCallParts(args, theme, spinnerFrame, elapsedMs), maxLines, overflowLabel);
+	};
 
 	if (!shouldSpin) {
 		stopSpinner(toolCallId, spinnerState);
-		text.setText(buildBashCallText(args, theme));
+		update();
 		return text;
 	}
 
@@ -183,8 +271,8 @@ export function renderBashCall(
 		if (!spinnerState.timer && typeof context.invalidate === "function") {
 			const timer = setInterval(() => {
 				spinnerState.frameIndex = (spinnerState.frameIndex + 1) % BASH_SPINNER_FRAMES.length;
-				text.setText(
-					buildBashCallText(
+				text.updateParts(
+					buildBashCallParts(
 						args,
 						theme,
 						BASH_SPINNER_FRAMES[spinnerState.frameIndex],
@@ -207,6 +295,6 @@ export function renderBashCall(
 	const elapsedMs = spinnerState?.startedAt !== undefined
 		? Date.now() - spinnerState.startedAt
 		: undefined;
-	text.setText(buildBashCallText(args, theme, spinnerFrame, elapsedMs));
+	update(spinnerFrame, elapsedMs);
 	return text;
 }

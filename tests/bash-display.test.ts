@@ -14,6 +14,7 @@ interface BashCallRenderTheme {
 
 interface BashCallRenderContextLike {
 	executionStarted: boolean;
+	expanded?: boolean;
 	isPartial: boolean;
 	invalidate(): void;
 	lastComponent?: unknown;
@@ -165,10 +166,67 @@ test("renderBashCall applies ANSI bold to the dollar sign with ANSI theme", () =
 	assert.ok(rendered.includes("\x1b[1m$\x1b[0m"), `expected bold $ in: ${JSON.stringify(rendered)}`);
 });
 
-test("renderBashCall applies ANSI color to command with ANSI theme", () => {
+test("renderBashCall renders the command in bold default text with ANSI theme", () => {
 	const text = renderBashCall({ command: "ls" }, createAnsiTheme(), makeContext());
 	const rendered = renderedText(text);
-	assert.ok(rendered.includes("\x1b[92mls\x1b[0m"), `expected green ls in: ${JSON.stringify(rendered)}`);
+	assert.ok(rendered.includes("\x1b[0m\x1b[1mls\x1b[0m"), `expected bold ls in: ${JSON.stringify(rendered)}`);
+});
+
+// ─── Command Collapsing ──────────────────────────────────────────────────────
+
+const LONG_SCRIPT = ["python3 - <<'EOF'", "a = 1", "b = 2", "c = 3", "print(a + b + c)", "EOF"].join("\n");
+
+test("renderBashCall collapses a multi-line command to maxCommandLines", () => {
+	const text = renderBashCall({ command: LONG_SCRIPT }, createPassThroughTheme(), makeContext(), {
+		maxCommandLines: 3,
+	});
+	assert.equal(renderedText(text), "$ python3 - <<'EOF'\na = 1\nb = 2\n… +3 lines");
+});
+
+test("renderBashCall collapses wrapped lines of a long single-line command", () => {
+	const command = Array.from({ length: 40 }, (_, i) => `step${i}`).join(" && ");
+	const text = renderBashCall({ command }, createPassThroughTheme(), makeContext(), { maxCommandLines: 2 });
+	const lines = text.render(60).map((line) => line.trimEnd());
+	assert.equal(lines.length, 3);
+	assert.match(lines[2], /^… \+\d+ lines$/);
+	for (const line of lines) {
+		assert.ok(line.length <= 60, `line wider than 60: ${JSON.stringify(line)}`);
+	}
+});
+
+test("renderBashCall shows the whole command when expanded", () => {
+	const text = renderBashCall({ command: LONG_SCRIPT }, createPassThroughTheme(), makeContext({ expanded: true }), {
+		maxCommandLines: 3,
+	});
+	assert.equal(renderedText(text), `$ ${LONG_SCRIPT}`);
+});
+
+test("renderBashCall leaves short commands alone when collapsing is on", () => {
+	const text = renderBashCall({ command: "npm test", timeout: 30 }, createPassThroughTheme(), makeContext(), {
+		maxCommandLines: 3,
+	});
+	assert.equal(renderedText(text), "$ npm test (timeout 30s)");
+});
+
+test("renderBashCall keeps the timeout suffix on the overflow line", () => {
+	const text = renderBashCall({ command: LONG_SCRIPT, timeout: 30 }, createPassThroughTheme(), makeContext(), {
+		maxCommandLines: 1,
+	});
+	assert.equal(renderedText(text), "$ python3 - <<'EOF'\n… +5 lines (timeout 30s)");
+});
+
+test("renderBashCall uses singular line label for one hidden line", () => {
+	const text = renderBashCall({ command: "echo a\necho b" }, createPassThroughTheme(), makeContext(), {
+		maxCommandLines: 1,
+	});
+	assert.equal(renderedText(text), "$ echo a\n… +1 line");
+});
+
+test("renderBashCall maxCommandLines 0 disables collapsing", () => {
+	const text = renderBashCall({ command: LONG_SCRIPT }, createPassThroughTheme(), makeContext(), {
+		maxCommandLines: 0,
+	});
+	assert.equal(renderedText(text), `$ ${LONG_SCRIPT}`);
 });
 
 // ─── Context States ──────────────────────────────────────────────────────────
