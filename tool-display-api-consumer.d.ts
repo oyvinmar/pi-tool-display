@@ -28,3 +28,5 @@ export declare function decorateToolForDisplay<T extends object>(
 ): T;
 
 export declare function decorateMcpToolForDisplay<T extends RuntimeToolDefinition>(tool: T): T;
+
+export declare function claimBuiltInToolDisplay(toolName: string, owner: string): void;

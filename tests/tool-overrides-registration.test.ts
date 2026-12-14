@@ -202,6 +202,43 @@ test("registerToolDisplayOverrides leaves externally owned read/edit/grep tools 
 	assert.equal(registeredNames.has("write"), true);
 });
 
+test("registerToolDisplayOverrides skips built-in tools claimed by an earlier extension and releases them on cleanup", async () => {
+	const { claimBuiltInToolDisplay } = await import("../tool-display-api-consumer.js");
+	const { disposeAll, resetDisposed } = await import("../src/disposable.ts");
+	const ownersKey = Symbol.for("pi-tool-display.externalToolOwners.v1");
+	const globalWithOwners = globalThis as typeof globalThis & { [ownersKey]?: Map<string, string> };
+
+	// getAllTools() isn't available while extensions load, so the claim is the only signal.
+	const registeredTools: RegisteredToolLike[] = [];
+	const api = {
+		registerTool(tool: RegisteredToolLike): void {
+			registeredTools.push(tool);
+		},
+		on(): void {},
+		getAllTools(): unknown[] {
+			throw new Error("not available during extension load");
+		},
+	} as unknown as ExtensionAPI;
+
+	resetDisposed();
+	claimBuiltInToolDisplay("read", "pi-fff");
+	claimBuiltInToolDisplay("grep", "pi-fff");
+	try {
+		registerToolDisplayOverrides(api, () => DEFAULT_TOOL_DISPLAY_CONFIG);
+
+		assert.deepEqual(
+			registeredTools.map((tool) => tool.name).sort(),
+			["bash", "edit", "find", "ls", "write"],
+		);
+
+		disposeAll();
+		assert.equal(globalWithOwners[ownersKey]?.size, 0, "expected /reload cleanup to release claims");
+	} finally {
+		delete globalWithOwners[ownersKey];
+		resetDisposed();
+	}
+});
+
 test("bash override uses shellPath from Pi settings", async () => {
 	await withTempDir("pi-tool-display-shellpath-", async (dir) => {
 		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;

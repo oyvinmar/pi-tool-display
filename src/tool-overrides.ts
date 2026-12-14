@@ -147,6 +147,8 @@ const WRITE_PENDING_PREVIEW_STATE_KEY = "__piToolDisplayWritePendingPreview";
 const TOOL_DISPLAY_API_KEY = Symbol.for("pi-tool-display.api.v1");
 const TOOL_DISPLAY_PENDING_DECORATIONS_KEY = Symbol.for("pi-tool-display.pendingDecorations.v1");
 const TOOL_DISPLAY_REGISTER_TOOL_INTERCEPTOR_KEY = Symbol.for("pi-tool-display.registerToolInterceptor.v1");
+// Built-in tool names that another extension registers itself. Maps tool name to owner label.
+const TOOL_DISPLAY_EXTERNAL_OWNERS_KEY = Symbol.for("pi-tool-display.externalToolOwners.v1");
 const TOOL_DISPLAY_DECORATED_PROPERTIES = [
   "renderCall",
   "renderResult",
@@ -191,7 +193,20 @@ type ToolPropertyDescriptorSnapshot = Partial<Record<DecoratedPropertyName, Prop
 type GlobalWithToolDisplayApi = typeof globalThis & {
   [TOOL_DISPLAY_API_KEY]?: ToolDisplayApi;
   [TOOL_DISPLAY_PENDING_DECORATIONS_KEY]?: PendingToolDisplayDecoration[];
+  [TOOL_DISPLAY_EXTERNAL_OWNERS_KEY]?: Map<string, string>;
 };
+
+function getExternalToolOwner(toolName: string): string | undefined {
+  const owners = (globalThis as GlobalWithToolDisplayApi)[TOOL_DISPLAY_EXTERNAL_OWNERS_KEY];
+  return owners instanceof Map ? owners.get(toolName) : undefined;
+}
+
+function clearExternalToolOwners(): void {
+  const owners = (globalThis as GlobalWithToolDisplayApi)[TOOL_DISPLAY_EXTERNAL_OWNERS_KEY];
+  if (owners instanceof Map) {
+    owners.clear();
+  }
+}
 
 type PiWithRegisterToolInterception = ExtensionAPI & {
   [TOOL_DISPLAY_REGISTER_TOOL_INTERCEPTOR_KEY]?: {
@@ -1588,6 +1603,8 @@ export function registerToolDisplayOverrides(
     if (globalWithApi[TOOL_DISPLAY_API_KEY] === toolDisplayApi) {
       delete globalWithApi[TOOL_DISPLAY_API_KEY];
     }
+    // Owners claim again when they load after /reload, so a removed owner hands the tool back.
+    clearExternalToolOwners();
   });
   const bootstrapTools = getBuiltInTools(process.cwd());
   const builtInPromptMetadata = createLazyPromptMetadata(bootstrapTools);
@@ -1596,6 +1613,17 @@ export function registerToolDisplayOverrides(
   const registeredBuiltInToolOverrides = new Set<BuiltInToolOverrideName>();
 
   const isExternallyOwnedBuiltInTool = (toolName: BuiltInToolOverrideName): boolean => {
+    // An extension that loaded earlier claimed this tool. It registers the tool itself
+    // and opts into our renderers through decorateToolForDisplay().
+    const claimedBy = getExternalToolOwner(toolName);
+    if (claimedBy) {
+      logToolDisplayDebug("Skipped built-in tool display override because another extension claimed it.", {
+        toolName,
+        owner: claimedBy,
+      });
+      return true;
+    }
+
     const allTools = tryGetAllTools(pi, "Built-in tool override ownership discovery unavailable during extension load; registering renderer for pre-bind history rendering.");
     if (!allTools) {
       return false;

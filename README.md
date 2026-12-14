@@ -106,6 +106,8 @@ import { decorateToolForDisplay, decorateMcpToolForDisplay } from "pi-tool-displ
 
 `decorateToolForDisplay(tool, adapter)` applies the runtime decoration immediately when `pi-tool-display` is loaded, or queues the decoration until the API becomes available. Use adapter options such as `kind: "read" | "edit" | "mcp" | "generic"` to select the renderer family; `decorateMcpToolForDisplay(tool)` is the shortcut for MCP-style tools.
 
+An extension that registers its own version of a built-in tool (for example `read`) can call `claimBuiltInToolDisplay(toolName, owner)` during its load. `pi-tool-display` then skips its own override of that tool instead of conflicting with it, and the extension can decorate its tool with `decorateToolForDisplay`. The claiming extension has to load before `pi-tool-display`. Claims are released on `/reload`, and owners claim again as they load.
+
 ## Presets
 
 | Preset | Read Output | Search Output | MCP Output | Bash Output | Preview Lines | Bash Lines |
